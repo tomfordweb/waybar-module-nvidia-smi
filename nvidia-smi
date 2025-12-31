@@ -1,0 +1,81 @@
+#!/bin/bash
+
+if ! command -v jq &> /dev/null; then
+  echo '{"text": "jq is not installed!"}';
+  exit 0;
+fi;
+
+if ! command -v xml2json &> /dev/null; then
+  echo '{"text": "xml2json is not installed!"}';
+  exit 0;
+fi;
+
+if ! command -v nvidia-smi &> /dev/null; then
+  echo '{"text": "nvidia-smi is not installed!"}';
+  exit 0;
+fi;
+
+# toolbar_item <value> <?unit> <?icon> <?color>
+toolbar_item() {
+  echo "<big><span color=\"$4\">$3 </span>$1</big>$2"
+}
+
+# HTML and JSON in bash - welcome to hell.
+# What on earth is pango.
+nvidia_smi_status() {
+    # I want to use Pango markup below - so extract all of the variables and then read them as variables below.
+    # The process list is a map of an array of objects and then joined by newline chars.
+    #
+    # Join them on a tab character (maybe a poor choice)
+    jqPattern='[
+      (.nvidia_smi_log.gpu.utilization.memory_util | match("\\d+") | .string),
+      (.nvidia_smi_log.gpu.utilization.gpu_util | match("\\d+") | .string),
+      (.nvidia_smi_log.gpu.gpu_power_readings.average_power_draw | match("\\d+") | .string),
+      (.nvidia_smi_log.gpu.temperature.gpu_temp | match("\\d+") | .string),
+      (.nvidia_smi_log.gpu.processes.process_info | sort_by(.used_memory) | map("\(.pid) - \(.process_name) - \(.used_memory)") | join("\r"))
+      ] | join("\t")'
+
+      # Set IFS to tab character and extract the variables so we can rice below.
+    IFS=$'\t' read -r \
+      memoryUtilized \
+      gpuUtilized \
+      averagePowerDraw \
+      gpuTemp \
+      processList \
+    < <(nvidia-smi -x -q | xml2json | jq -r "$jqPattern")
+
+    # nvidia-smi -x -q | xml2json | jq -r "$jqPattern"
+    # echo "memory $memoryUtilized";
+    # echo "gpu $gpuUtilized";
+    # echo "power $averagePowerDraw";
+    # echo "temp $gpuTemp";
+
+
+    green="#a6e3a1";
+    yellow="#f9e2af"
+    blue="#89b4fa"
+    brain="#eba0ac";
+
+    tooltip=$(cat <<EOF
+<span line_height="2"><big><span color="$green">󱐋 GPU Temperature</span>: $averagePowerDraw watts</big></span>
+<span line_height="2"><big><span color="$yellow">󱐋 Average Power Draw</span>: $averagePowerDraw watts</big></span>
+<span line_height="2"><big><span color="$blue"> GPU Memory Utilization</span>: $memoryUtilized%</big></span>
+<span line_height="2"><big><span color="$brain">󰧑 GPU Utilization</span>: $gpuUtilized%</big></span>
+<span line_height="2"><big><u>Active Processes</u></big></span>
+$processList
+EOF
+)
+# 󱐋 
+#  
+# 󰧑 
+    # return the data piped to jq toJson so it is escaped and whatnot.
+    jq -r -n  \
+      --arg text "$(toolbar_item $gpuTemp 'C' '󰈐' $green) $(toolbar_item $averagePowerDraw 'W' '󱐋' $yellow) $(toolbar_item  $memoryUtilized "%" "" $blue) $(toolbar_item  $gpuUtilized "%" "󰧑" $brain)" \
+      --arg tooltip "$tooltip" \
+      --arg class "$class" \
+      --arg percentage "$percentage" \
+      '{"text": $text, "tooltip": $tooltip, "class": $class, "percentage": $percentage} | tojson' 
+}
+
+
+nvidia_smi_status
